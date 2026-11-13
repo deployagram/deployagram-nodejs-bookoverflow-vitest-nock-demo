@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { Network, type StartedNetwork, type StartedTestContainer } from 'testcontainers';
-import type { StartedKafkaContainer } from '@testcontainers/kafka';
 import type { TestProject } from 'vitest/node';
-import { brokersOf, createTopic, startKafka, SUGGESTIONS_TOPIC, waitUntilBrokerReady } from './support/kafka.js';
-import { schemaRegistryUrlOf, startSchemaRegistry } from './support/schema-registry.js';
+import { startDeployagramEnvironment, stopDeployagramEnvironment } from '@deployagram/environment';
+import { DiagramLoggerClient } from '@deployagram/logger-client';
+import type { StartedKafkaContainer } from '@testcontainers/kafka';
+import type { StartedTestContainer } from 'testcontainers';
+import { networkBootstrapServersOf, brokersOf, createTopic, startKafka, SUGGESTIONS_TOPIC, waitUntilBrokerReady } from './support/kafka.js';
+import { networkSchemaRegistryUrlOf, schemaRegistryUrlOf, startSchemaRegistry } from './support/schema-registry.js';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -15,39 +17,50 @@ declare module 'vitest' {
 }
 
 /**
- * Starts Kafka and the Schema Registry once for the whole run, before any test file. Each test file then reads the
- * broker and registry addresses it needs. The teardown stops what this run started.
+ * Starts Kafka, the Schema Registry and the Collector once for the whole run, before any test file. Each test file
+ * then reads the broker and registry addresses it needs. The teardown stops what this run started.
  */
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
-  let network: StartedNetwork | undefined;
+  // Finds or starts the Collector. There is no Proxy: the Collector is in runtime mode, so the run can point it at
+  // its broker and registry.
+  const deployagram = await startDeployagramEnvironment({
+    proxy: false,
+    loggerEnvironment: { KAFKA_BROKER_LOCATION_MODE: 'RUNTIME', SCHEMA_REGISTRY_LOCATION_MODE: 'RUNTIME' },
+  });
+
+  // Unique names per run, so a run never reaches another run's containers.
+  const suffix = randomUUID().slice(0, 8);
+  const kafkaAlias = `bookoverflow-kafka-${suffix}`;
+  const registryAlias = `bookoverflow-schema-registry-${suffix}`;
+
   let kafka: StartedKafkaContainer | undefined;
   let schemaRegistry: StartedTestContainer | undefined;
-  const stop = async () => {
-    await schemaRegistry?.stop();
-    await kafka?.stop();
-    await network?.stop();
-  };
-
   try {
-    // Unique names per run, so a run never reaches another run's containers.
-    const suffix = randomUUID().slice(0, 8);
-    const kafkaAlias = `bookoverflow-kafka-${suffix}`;
-    const registryAlias = `bookoverflow-schema-registry-${suffix}`;
-
-    network = await new Network().start();
-    kafka = await startKafka(network, kafkaAlias);
+    kafka = await startKafka(kafkaAlias);
     const brokers = brokersOf(kafka);
     await waitUntilBrokerReady(brokers);
     await createTopic(brokers, SUGGESTIONS_TOPIC);
 
-    schemaRegistry = await startSchemaRegistry(network, registryAlias, kafkaAlias);
+    schemaRegistry = await startSchemaRegistry(registryAlias, kafkaAlias);
+    const schemaRegistryUrl = schemaRegistryUrlOf(schemaRegistry);
+
+    // The Collector reads each produced record from the broker, and decodes it with the registry.
+    const logger = new DiagramLoggerClient({ baseUrl: deployagram.logger.url });
+    await logger.configureKafkaBroker(networkBootstrapServersOf(kafkaAlias));
+    await logger.configureSchemaRegistry(networkSchemaRegistryUrlOf(registryAlias));
 
     project.provide('kafkaBrokers', brokers);
-    project.provide('schemaRegistryUrl', schemaRegistryUrlOf(schemaRegistry));
+    project.provide('schemaRegistryUrl', schemaRegistryUrl);
   } catch (error) {
-    await stop();
+    await schemaRegistry?.stop();
+    await kafka?.stop();
+    await stopDeployagramEnvironment();
     throw error;
   }
 
-  return stop;
+  return async () => {
+    await schemaRegistry?.stop();
+    await kafka?.stop();
+    await stopDeployagramEnvironment();
+  };
 }

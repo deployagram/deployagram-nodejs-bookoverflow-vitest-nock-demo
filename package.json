@@ -2,21 +2,31 @@
   "name": "deployagram-nodejs-bookoverflow-vitest-nock-demo",
   "version": "0.0.1",
   "private": true,
-  "description": "A Node.js BookOverflow app: it serves a book recommendation over HTTP, asks ClassicBooks for a book, and publishes the suggestion to Kafka as Avro. Service tests use Vitest, testcontainers and Nock to stub ClassicBooks.",
+  "description": "A Node.js BookOverflow app: it serves a book recommendation over HTTP, asks ClassicBooks for a book, and publishes the suggestion to Kafka as Avro. Service tests use Vitest, testcontainers and Nock to stub ClassicBooks, and record the calls to the Deployagram Collector.",
   "license": "Unlicense",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "node --env-file-if-exists=.env ./node_modules/vitest/vitest.mjs run",
-    "typecheck": "tsc -p tsconfig.test.json --noEmit"
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@kafkajs/confluent-schema-registry": "^4.1.0",
+    "kafkajs": "^2.2.4"
   },
   "devDependencies": {
-    "@kafkajs/confluent-schema-registry": "^4.1.0",
+    "@deployagram/api": "^1.0.0",
+    "@deployagram/environment": "^1.0.0",
+    "@deployagram/kafkajs": "^1.0.0",
+    "@deployagram/logger-client": "^1.0.0",
+    "@deployagram/nock": "^1.0.0",
+    "@deployagram/vitest": "^1.0.0",
     "@testcontainers/kafka": "^12.2.1",
     "@types/node": "^22.20.5",
-    "kafkajs": "^2.2.4",
     "nock": "^15.0.6",
     "testcontainers": "^12.2.1",
     "typescript": "^7.0.2",
